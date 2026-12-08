@@ -43,13 +43,16 @@ function TodoPanel() {
   const [todos, setTodos] = createSignal(loadTodos())
   const [text, setText] = createSignal('')
 
-  createEffect(() => {
-    try {
-      localStorage.setItem(TODO_KEY, JSON.stringify(todos()))
-    } catch {
-      // storage can be unavailable (private mode), the list still works in memory
+  createEffect(
+    () => JSON.stringify(todos()),
+    (serialized) => {
+      try {
+        localStorage.setItem(TODO_KEY, serialized)
+      } catch {
+        // storage can be unavailable (private mode), the list still works in memory
+      }
     }
-  })
+  )
 
   const add = (e) => {
     e.preventDefault()
@@ -121,7 +124,7 @@ export default function App() {
             {(name) => (
               <button
                 type="button"
-                classList={{ active: view() === name }}
+                class={{ active: view() === name }}
                 aria-current={view() === name ? 'page' : undefined}
                 onClick={() => setView(name)}
               >

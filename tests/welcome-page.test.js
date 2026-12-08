@@ -63,13 +63,26 @@ test("writes the TypeScript page when asked", () => {
   assert.ok(read(svelte, "src/routes/+page.svelte").includes('<script lang="ts">'));
 });
 
-test("Solid page uses Solid primitives", () => {
+test("Solid page uses Solid 2.0 primitives in JS and TS", () => {
   const client = makeStarter("solid");
   write(client, { framework: "solid" });
   const app = read(client, "src/App.jsx");
   assert.ok(app.includes("from 'solid-js'"));
   assert.ok(app.includes("<For each") && !app.includes("className="));
+  assert.ok(app.includes("class={{ active:") && !app.includes("classList="));
+  assert.ok(!/createEffect\(\s*\(\)\s*=>\s*\{/.test(app));
+  assert.match(app, /createEffect\(\s*\(\)\s*=>[^,{]+,\s*\(/);
   assert.ok(read(client, "src/index.css").includes(".powered-badge"));
+
+  const tsClient = makeStarter("solid");
+  write(tsClient, { framework: "solid", typescript: true });
+  const tsApp = read(tsClient, "src/App.tsx");
+  assert.ok(tsApp.includes("import type { JSX } from '@solidjs/web'"));
+  assert.ok(!/import\s*\{[^}]*\bJSX\b[^}]*\}\s*from\s*['"]solid-js['"]/.test(tsApp));
+  assert.ok(tsApp.includes("<For each") && !tsApp.includes("className="));
+  assert.ok(tsApp.includes("class={{ active:") && !tsApp.includes("classList="));
+  assert.ok(!/createEffect\(\s*\(\)\s*=>\s*\{/.test(tsApp));
+  assert.match(tsApp, /createEffect\(\s*\(\)\s*=>[^,{]+,\s*\(/);
 });
 
 test("Vue page replaces App.vue, uses style.css and drops the unused HelloWorld", () => {
