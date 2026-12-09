@@ -3,6 +3,7 @@ import path from "path";
 import { logger } from "./logger.js";
 import { run, runPhase } from "./progress.js";
 import { fileURLToPath } from "url";
+import { execSync } from "child_process";
 
 // Generator Imports
 import { generateFrontend } from "./customGenerators/frontendGenerator.js";
@@ -74,7 +75,7 @@ export async function scaffoldCustomProject(projectPath, projectName, config, in
   }
 }
 
-function bootstrapWorkspace(context) {
+export function bootstrapWorkspace(context) {
   // If fullstack (frontend + backend selected), we create a Turborepo Monorepo
   if (context.hasFrontend && context.hasBackend) {
     // Detect package manager version dynamically for Turborepo compatibility
