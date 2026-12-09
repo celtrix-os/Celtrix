@@ -8,7 +8,7 @@ import { fileURLToPath } from "url";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-export async function generateFrontend(context) {
+export async function generateFrontend(context, { run: runCommand = run } = {}) {
   const targetDir = context.hasBackend 
     ? path.join(context.projectPath, "apps", "web")
     : context.projectPath;
@@ -20,7 +20,7 @@ export async function generateFrontend(context) {
     const useTs = context.isTs ? "--typescript" : "--javascript";
     // The workspace root owns git; a nested repo also stops Next.js finding the hoisted node_modules
     const installFlag = context.installDeps ? "" : " --skip-install";
-    await run(`npx -y create-next-app@latest . ${useTs} --eslint --tailwind --src-dir --app --import-alias "@/*" --disable-git${installFlag} --yes`, { cwd: targetDir });
+    await runCommand(`npx -y create-next-app@latest . ${useTs} --eslint --tailwind --src-dir --app --import-alias "@/*" --disable-git${installFlag} --yes`, { cwd: targetDir });
     
     // Add .gitignore for frontend from template
     const templatesDir = context.templatesDir || path.join(__dirname, "../../templates/gitignore");
@@ -40,10 +40,10 @@ export async function generateFrontend(context) {
   }
 
   if (context.config.frontend === "nuxt") {
-    // Run Nuxt CLI non-interactively
-    const gitFlag = "--gitInit false";
+    // Run Nuxt CLI non-interactively; --force is needed because targetDir already exists
+    const gitFlag = "--no-gitInit";
     const installFlag = context.installDeps ? "--install" : "--no-install";
-    await run(`npx -y nuxi@latest init . --packageManager ${context.packageManager} ${gitFlag} ${installFlag} --yes`, { cwd: targetDir });
+    await runCommand(`npx -y nuxi@latest init . --template minimal --packageManager ${context.packageManager} ${gitFlag} ${installFlag} --force`, { cwd: targetDir });
     
     // Add .gitignore for frontend from template
     const templatesDir = context.templatesDir || path.join(__dirname, "../../templates/gitignore");
@@ -57,7 +57,7 @@ export async function generateFrontend(context) {
   if (context.config.frontend === "astro") {
     // Run Astro CLI non-interactively
     const installFlag = context.installDeps ? "--install" : "--no-install";
-    await run(`npm create astro@latest . -- --template minimal ${installFlag} --no-git --yes`, { cwd: targetDir });
+    await runCommand(`npm create astro@latest . -- --template minimal ${installFlag} --no-git --yes`, { cwd: targetDir });
     
     // Add .gitignore for frontend from template
     const templatesDir = context.templatesDir || path.join(__dirname, "../../templates/gitignore");
@@ -72,7 +72,7 @@ export async function generateFrontend(context) {
     // Run TanStack Start CLI non-interactively using the new @tanstack/cli
     const installFlag = context.installDeps ? "" : "--no-install";
     const pmFlag = `--package-manager ${context.packageManager}`;
-    await run(`npx -y @tanstack/cli create . -y ${pmFlag} ${installFlag}`, { cwd: targetDir });
+    await runCommand(`npx -y @tanstack/cli create . -y ${pmFlag} ${installFlag}`, { cwd: targetDir });
     
     // Add .gitignore for frontend from template
     const templatesDir = context.templatesDir || path.join(__dirname, "../../templates/gitignore");
@@ -88,7 +88,7 @@ export async function generateFrontend(context) {
   const templateName = context.isTs ? `${baseTemplate}-ts` : baseTemplate;
   const viteCmd = buildViteCommand(context.config, templateName, ".");
 
-  await run(viteCmd, { cwd: targetDir });
+  await runCommand(viteCmd, { cwd: targetDir });
 
   // Add .gitignore for frontend from template
   const templatesDir = context.templatesDir || path.join(__dirname, "../../templates/gitignore");
