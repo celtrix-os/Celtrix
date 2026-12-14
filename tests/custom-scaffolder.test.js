@@ -24,3 +24,38 @@ test("bootstrapWorkspace records the installed package manager version", () => {
     fs.rmSync(projectPath, { recursive: true, force: true });
   }
 });
+
+test("bootstrapWorkspace writes pnpm-workspace.yaml for pnpm, which ignores package.json workspaces", () => {
+  const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), "celtrix-bootstrap-"));
+  try {
+    bootstrapWorkspace({
+      projectPath,
+      projectName: "demo",
+      hasFrontend: true,
+      hasBackend: true,
+      packageManager: "pnpm",
+      templatesDir: path.join(projectPath, "no-templates"),
+    });
+    const yaml = fs.readFileSync(path.join(projectPath, "pnpm-workspace.yaml"), "utf8");
+    assert.match(yaml, /^packages:\n {2}- "apps\/\*"\n {2}- "packages\/\*"\n$/);
+  } finally {
+    fs.rmSync(projectPath, { recursive: true, force: true });
+  }
+});
+
+test("bootstrapWorkspace does not write pnpm-workspace.yaml for npm", () => {
+  const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), "celtrix-bootstrap-"));
+  try {
+    bootstrapWorkspace({
+      projectPath,
+      projectName: "demo",
+      hasFrontend: true,
+      hasBackend: true,
+      packageManager: "npm",
+      templatesDir: path.join(projectPath, "no-templates"),
+    });
+    assert.equal(fs.existsSync(path.join(projectPath, "pnpm-workspace.yaml")), false);
+  } finally {
+    fs.rmSync(projectPath, { recursive: true, force: true });
+  }
+});
