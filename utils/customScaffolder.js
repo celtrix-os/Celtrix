@@ -128,6 +128,13 @@ export function bootstrapWorkspace(context) {
       fs.writeJsonSync(rootPkgPath, rootPkg, { spaces: 2 });
     }
 
+    // pnpm ignores package.json#workspaces and needs pnpm-workspace.yaml, otherwise
+    // "workspace:*" dependencies between apps/* and packages/* cannot resolve
+    const pnpmWorkspacePath = path.join(context.projectPath, "pnpm-workspace.yaml");
+    if (context.packageManager === "pnpm" && !fs.existsSync(pnpmWorkspacePath)) {
+      fs.writeFileSync(pnpmWorkspacePath, 'packages:\n  - "apps/*"\n  - "packages/*"\n');
+    }
+
     // 2. Root .gitignore for monorepo
     const rootGitignorePath = path.join(context.templatesDir, "root.gitignore");
     const destGitignorePath = path.join(context.projectPath, ".gitignore");
