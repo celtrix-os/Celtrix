@@ -131,8 +131,17 @@ export function bootstrapWorkspace(context) {
     // pnpm ignores package.json#workspaces and needs pnpm-workspace.yaml, otherwise
     // "workspace:*" dependencies between apps/* and packages/* cannot resolve
     const pnpmWorkspacePath = path.join(context.projectPath, "pnpm-workspace.yaml");
-    if (context.packageManager === "pnpm" && !fs.existsSync(pnpmWorkspacePath)) {
-      fs.writeFileSync(pnpmWorkspacePath, 'packages:\n  - "apps/*"\n  - "packages/*"\n');
+    if (context.packageManager === "pnpm") {
+      if (!fs.existsSync(pnpmWorkspacePath)) {
+        fs.writeFileSync(pnpmWorkspacePath, 'packages:\n  - "apps/*"\n  - "packages/*"\n');
+      } else {
+        // Keep the user's file, but say what it lacks: pnpm install fails without these
+        const listed = fs.readFileSync(pnpmWorkspacePath, "utf8").replace(/(^|\s)#.*$/gm, "");
+        const missing = ["apps/*", "packages/*"].filter((pattern) => !listed.includes(pattern));
+        if (missing.length) {
+          logger.warn(`⚠️ pnpm-workspace.yaml already exists and does not list ${missing.map((p) => `"${p}"`).join(" and ")}. Add it under "packages:", or pnpm may not find the generated workspace packages.`);
+        }
+      }
     }
 
     // 2. Root .gitignore for monorepo

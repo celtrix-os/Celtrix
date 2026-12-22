@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { bootstrapWorkspace, finalizeWorkspace } from "../utils/customScaffolder.js";
+import { logger } from "../utils/logger.js";
 
 test("bootstrapWorkspace records the installed package manager version", () => {
   const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), "celtrix-bootstrap-"));
@@ -59,6 +60,34 @@ test("bootstrapWorkspace does not write pnpm-workspace.yaml for npm", () => {
     fs.rmSync(projectPath, { recursive: true, force: true });
   }
 });
+
+for (const [name, yaml, missing] of [
+  ["misses apps/*", 'packages:\n  - "packages/*"\n', ["apps/*"]],
+  ["has a required pattern only in a comment", 'packages:\n  - "packages/*"\n  # - "apps/*"\n', ["apps/*"]],
+  ["lists both patterns", "packages:\n  - apps/*\n  - 'packages/*' # shared\n", []],
+]) {
+  test(`bootstrapWorkspace keeps an existing pnpm-workspace.yaml that ${name}`, (t) => {
+    const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), "celtrix-bootstrap-"));
+    const warn = t.mock.method(logger, "warn", () => {});
+    try {
+      const yamlPath = path.join(projectPath, "pnpm-workspace.yaml");
+      fs.writeFileSync(yamlPath, yaml);
+      bootstrapWorkspace({
+        projectPath,
+        projectName: "demo",
+        hasFrontend: true,
+        hasBackend: true,
+        packageManager: "pnpm",
+        templatesDir: path.join(projectPath, "no-templates"),
+      });
+      assert.equal(fs.readFileSync(yamlPath, "utf8"), yaml);
+      assert.equal(warn.mock.callCount(), missing.length ? 1 : 0);
+      for (const pattern of missing) assert.ok(warn.mock.calls[0].arguments[0].includes(`"${pattern}"`));
+    } finally {
+      fs.rmSync(projectPath, { recursive: true, force: true });
+    }
+  });
+}
 
 for (const [packageManager, version, expected, recorded = version] of [
   ["pnpm", "10.0.0", "add -w -D turbo"],
