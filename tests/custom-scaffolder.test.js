@@ -60,17 +60,19 @@ test("bootstrapWorkspace does not write pnpm-workspace.yaml for npm", () => {
   }
 });
 
-for (const [packageManager, expected] of [
-  ["pnpm", "add -w -D turbo"],
-  ["yarn", "add -D turbo"],
-  ["npm", "install -D turbo"],
+for (const [packageManager, version, expected] of [
+  ["pnpm", "10.0.0", "add -w -D turbo"],
+  ["yarn", "1.22.22", "add -W -D turbo"],
+  ["yarn", "4.5.0", "add -D turbo"],
+  ["npm", "10.0.0", "install -D turbo"],
 ]) {
-  test(`finalizeWorkspace runs "${packageManager} ${expected}" at the root`, { skip: process.platform === "win32" }, async () => {
+  test(`finalizeWorkspace runs "${packageManager} ${expected}" at the root for ${packageManager} ${version}`, { skip: process.platform === "win32" }, async () => {
     const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), "celtrix-finalize-"));
     const originalPath = process.env.PATH;
     try {
       // Stub package manager that records its arguments instead of installing
       const log = path.join(projectPath, "calls.log");
+      fs.writeFileSync(path.join(projectPath, "package.json"), JSON.stringify({ packageManager: `${packageManager}@${version}` }));
       const binDir = path.join(projectPath, "bin");
       fs.mkdirSync(binDir);
       fs.writeFileSync(path.join(binDir, packageManager), `#!/bin/sh\necho "$@" >> "${log}"\n`, { mode: 0o755 });

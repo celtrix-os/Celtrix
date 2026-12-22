@@ -205,8 +205,11 @@ export async function finalizeWorkspace(context) {
     // Dynamically install turbo at root for monorepos to guarantee latest version
     if (context.hasFrontend && context.hasBackend) {
       logger.info("📦 Dynamically installing latest stable Turborepo package at root...");
-      // pnpm refuses to add a dependency to a workspace root without -w
-      const installCmd = { npm: "install", pnpm: "add -w" }[context.packageManager] ?? "add";
+      // pnpm and yarn 1 refuse to add a dependency to a workspace root without a flag;
+      // later yarn versions have no -W
+      const rootPkg = fs.readJsonSync(path.join(context.projectPath, "package.json"), { throws: false });
+      const isYarn1 = rootPkg?.packageManager?.startsWith("yarn@1.");
+      const installCmd = { npm: "install", pnpm: "add -w", yarn: isYarn1 ? "add -W" : "add" }[context.packageManager] ?? "add";
       await run(`${context.packageManager} ${installCmd} -D turbo`, { cwd: context.projectPath });
     }
     logger.info("📦 Running package manager installation across workspaces...");
