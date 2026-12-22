@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { bootstrapWorkspace, finalizeWorkspace } from "../utils/customScaffolder.js";
 import { logger } from "../utils/logger.js";
+import { runPhase } from "../utils/progress.js";
 
 test("bootstrapWorkspace records the installed package manager version", () => {
   const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), "celtrix-bootstrap-"));
@@ -64,6 +65,11 @@ test("bootstrapWorkspace does not write pnpm-workspace.yaml for npm", () => {
 for (const [name, yaml, missing] of [
   ["misses apps/*", 'packages:\n  - "packages/*"\n', ["apps/*"]],
   ["has a required pattern only in a comment", 'packages:\n  - "packages/*"\n  # - "apps/*"\n', ["apps/*"]],
+  ["has a required pattern only inside a longer path", 'packages:\n  - "legacy/apps/*"\n  - "packages/*"\n', ["apps/*"]],
+  ["excludes a required pattern", 'packages:\n  - "!apps/*"\n  - "packages/*"\n', ["apps/*"]],
+  ["lists a required pattern under another key", 'packages:\n  - "packages/*"\nother:\n  - "apps/*"\n', ["apps/*"]],
+  ["lists both patterns in one line", 'packages: ["apps/*", "packages/*"]\n', []],
+  ["lists both patterns without indentation", 'packages:\n- apps/*\n\n- packages/*\n', []],
   ["lists both patterns", "packages:\n  - apps/*\n  - 'packages/*' # shared\n", []],
 ]) {
   test(`bootstrapWorkspace keeps an existing pnpm-workspace.yaml that ${name}`, (t) => {
@@ -119,3 +125,22 @@ for (const [packageManager, version, expected, recorded = version] of [
     }
   });
 }
+
+test("a failing yarn version check reports yarn's own error", { skip: process.platform === "win32" }, async (t) => {
+  const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), "celtrix-finalize-"));
+  const originalPath = process.env.PATH;
+  const printed = t.mock.method(console, "log", () => {});
+  try {
+    const binDir = path.join(projectPath, "bin");
+    fs.mkdirSync(binDir);
+    fs.writeFileSync(path.join(binDir, "yarn"), '#!/bin/sh\necho "yarn is broken" >&2\nexit 1\n', { mode: 0o755 });
+    process.env.PATH = `${binDir}${path.delimiter}${originalPath}`;
+
+    const context = { projectPath, packageManager: "yarn", installDeps: true, hasFrontend: true, hasBackend: true };
+    await assert.rejects(runPhase("Installing", () => finalizeWorkspace(context)), /Command failed: yarn --version/);
+    assert.ok(printed.mock.calls.some((call) => String(call.arguments[0]).includes("yarn is broken")));
+  } finally {
+    process.env.PATH = originalPath;
+    fs.rmSync(projectPath, { recursive: true, force: true });
+  }
+});

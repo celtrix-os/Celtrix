@@ -137,7 +137,10 @@ export function bootstrapWorkspace(context) {
       } else {
         // Keep the user's file, but say what it lacks: pnpm install fails without these
         const listed = fs.readFileSync(pnpmWorkspacePath, "utf8").replace(/(^|\s)#.*$/gm, "");
-        const missing = ["apps/*", "packages/*"].filter((pattern) => !listed.includes(pattern));
+        // Only whole entries under "packages:" count, not "legacy/apps/*" or "!apps/*"
+        const block = listed.match(/^packages:.*(?:\r?\n(?:[ \t-].*)?)*/m)?.[0] ?? "";
+        const entries = block.slice("packages:".length).split(/[\s,[\]"']+/);
+        const missing = ["apps/*", "packages/*"].filter((pattern) => !entries.includes(pattern));
         if (missing.length) {
           logger.warn(`⚠️ pnpm-workspace.yaml already exists and does not list ${missing.map((p) => `"${p}"`).join(" and ")}. Add it under "packages:", or pnpm may not find the generated workspace packages.`);
         }
@@ -219,8 +222,14 @@ export async function finalizeWorkspace(context) {
       let isYarn1 = false;
       if (context.packageManager === "yarn") {
         // Ask the binary: an existing package.json can name another yarn version
-        const version = execSync("yarn --version", { cwd: context.projectPath, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
-        isYarn1 = version.startsWith("1.");
+        try {
+          const version = execSync("yarn --version", { cwd: context.projectPath, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" }).trim();
+          isYarn1 = version.startsWith("1.");
+        } catch (error) {
+          // execSync gives output as an array; runPhase prints it as text
+          error.output = (error.output ?? []).filter(Boolean).join("");
+          throw error;
+        }
       }
       const installCmd = { npm: "install", pnpm: "add -w", yarn: isYarn1 ? "add -W" : "add" }[context.packageManager] ?? "add";
       await run(`${context.packageManager} ${installCmd} -D turbo`, { cwd: context.projectPath });
