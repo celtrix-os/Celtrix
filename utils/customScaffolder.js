@@ -200,12 +200,13 @@ export function bootstrapWorkspace(context) {
   // package.json itself and refuses to scaffold into a folder that isn't empty.
 }
 
-async function finalizeWorkspace(context) {
+export async function finalizeWorkspace(context) {
   if (context.installDeps) {
     // Dynamically install turbo at root for monorepos to guarantee latest version
     if (context.hasFrontend && context.hasBackend) {
       logger.info("📦 Dynamically installing latest stable Turborepo package at root...");
-      const installCmd = context.packageManager === "npm" ? "install" : "add";
+      // pnpm refuses to add a dependency to a workspace root without -w
+      const installCmd = { npm: "install", pnpm: "add -w" }[context.packageManager] ?? "add";
       await run(`${context.packageManager} ${installCmd} -D turbo`, { cwd: context.projectPath });
     }
     logger.info("📦 Running package manager installation across workspaces...");

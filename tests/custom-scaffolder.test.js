@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { bootstrapWorkspace } from "../utils/customScaffolder.js";
+import { bootstrapWorkspace, finalizeWorkspace } from "../utils/customScaffolder.js";
 
 test("bootstrapWorkspace records the installed package manager version", () => {
   const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), "celtrix-bootstrap-"));
@@ -59,3 +59,29 @@ test("bootstrapWorkspace does not write pnpm-workspace.yaml for npm", () => {
     fs.rmSync(projectPath, { recursive: true, force: true });
   }
 });
+
+for (const [packageManager, expected] of [
+  ["pnpm", "add -w -D turbo"],
+  ["yarn", "add -D turbo"],
+  ["npm", "install -D turbo"],
+]) {
+  test(`finalizeWorkspace runs "${packageManager} ${expected}" at the root`, { skip: process.platform === "win32" }, async () => {
+    const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), "celtrix-finalize-"));
+    const originalPath = process.env.PATH;
+    try {
+      // Stub package manager that records its arguments instead of installing
+      const log = path.join(projectPath, "calls.log");
+      const binDir = path.join(projectPath, "bin");
+      fs.mkdirSync(binDir);
+      fs.writeFileSync(path.join(binDir, packageManager), `#!/bin/sh\necho "$@" >> "${log}"\n`, { mode: 0o755 });
+      process.env.PATH = `${binDir}${path.delimiter}${originalPath}`;
+
+      await finalizeWorkspace({ projectPath, packageManager, installDeps: true, hasFrontend: true, hasBackend: true });
+
+      assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), [expected, "install"]);
+    } finally {
+      process.env.PATH = originalPath;
+      fs.rmSync(projectPath, { recursive: true, force: true });
+    }
+  });
+}
