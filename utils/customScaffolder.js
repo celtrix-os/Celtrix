@@ -207,8 +207,12 @@ export async function finalizeWorkspace(context) {
       logger.info("📦 Dynamically installing latest stable Turborepo package at root...");
       // pnpm and yarn 1 refuse to add a dependency to a workspace root without a flag;
       // later yarn versions have no -W
-      const rootPkg = fs.readJsonSync(path.join(context.projectPath, "package.json"), { throws: false });
-      const isYarn1 = rootPkg?.packageManager?.startsWith("yarn@1.");
+      let isYarn1 = false;
+      if (context.packageManager === "yarn") {
+        // Ask the binary: an existing package.json can name another yarn version
+        const version = execSync("yarn --version", { cwd: context.projectPath, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+        isYarn1 = version.startsWith("1.");
+      }
       const installCmd = { npm: "install", pnpm: "add -w", yarn: isYarn1 ? "add -W" : "add" }[context.packageManager] ?? "add";
       await run(`${context.packageManager} ${installCmd} -D turbo`, { cwd: context.projectPath });
     }

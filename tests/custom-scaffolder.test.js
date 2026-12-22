@@ -60,22 +60,25 @@ test("bootstrapWorkspace does not write pnpm-workspace.yaml for npm", () => {
   }
 });
 
-for (const [packageManager, version, expected] of [
+for (const [packageManager, version, expected, recorded = version] of [
   ["pnpm", "10.0.0", "add -w -D turbo"],
   ["yarn", "1.22.22", "add -W -D turbo"],
   ["yarn", "4.5.0", "add -D turbo"],
+  // An existing package.json can name another version than the one that runs
+  ["yarn", "4.5.0", "add -D turbo", "1.22.22"],
+  ["yarn", "1.22.22", "add -W -D turbo", "4.5.0"],
   ["npm", "10.0.0", "install -D turbo"],
 ]) {
-  test(`finalizeWorkspace runs "${packageManager} ${expected}" at the root for ${packageManager} ${version}`, { skip: process.platform === "win32" }, async () => {
+  test(`finalizeWorkspace runs "${packageManager} ${expected}" at the root for ${packageManager} ${version} (package.json: ${recorded})`, { skip: process.platform === "win32" }, async () => {
     const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), "celtrix-finalize-"));
     const originalPath = process.env.PATH;
     try {
-      // Stub package manager that records its arguments instead of installing
+      // Stub package manager that reports its version and records its other arguments instead of installing
       const log = path.join(projectPath, "calls.log");
-      fs.writeFileSync(path.join(projectPath, "package.json"), JSON.stringify({ packageManager: `${packageManager}@${version}` }));
+      fs.writeFileSync(path.join(projectPath, "package.json"), JSON.stringify({ packageManager: `${packageManager}@${recorded}` }));
       const binDir = path.join(projectPath, "bin");
       fs.mkdirSync(binDir);
-      fs.writeFileSync(path.join(binDir, packageManager), `#!/bin/sh\necho "$@" >> "${log}"\n`, { mode: 0o755 });
+      fs.writeFileSync(path.join(binDir, packageManager), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${version}"; else echo "$@" >> "${log}"; fi\n`, { mode: 0o755 });
       process.env.PATH = `${binDir}${path.delimiter}${originalPath}`;
 
       await finalizeWorkspace({ projectPath, packageManager, installDeps: true, hasFrontend: true, hasBackend: true });
