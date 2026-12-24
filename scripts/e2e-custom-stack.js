@@ -25,7 +25,7 @@ import fs from "fs-extra";
 import net from "net";
 import os from "os";
 import path from "path";
-import { fileURLToPath } from "url";
+import { fileURLToPath, pathToFileURL } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
@@ -88,26 +88,67 @@ function freePort() {
 /** Starts a long-running process and resolves once `ready` matches its output. */
 function startProcess(command, { cwd, ready, timeout = 60_000 }) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, { cwd, shell: true, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, {
+      cwd,
+      shell: true,
+      detached: process.platform !== "win32",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
     const stop = () => {
-      try { process.kill(-child.pid, "SIGTERM"); } catch { /* already gone */ }
+      if (child.pid == null || child.killed) return;
+
+      try {
+        if (process.platform === "win32") {
+          execSync(`taskkill /PID ${child.pid} /T /F`, {
+            stdio: "ignore",
+          });
+        } else {
+          process.kill(-child.pid, "SIGTERM");
+        }
+      } catch {
+        // Process may have already exited.
+      }
     };
+
     cleanups.push(stop);
 
     let output = "";
-    const timer = setTimeout(() => reject(new Error(`Timed out waiting for "${command}":\n${output.slice(-2000)}`)), timeout);
+
+    const timer = setTimeout(() => {
+      reject(
+        new Error(
+          `Timed out waiting for "${command}":\n${output.slice(-2000)}`
+        )
+      );
+    }, timeout);
+
     const onData = (chunk) => {
       output += chunk.toString();
-      if (ready.test(output)) {
+
+      const cleanOutput = output.replace(/\u001b\[[0-9;]*m/g, "");
+
+      if (ready.test(cleanOutput)) {
         clearTimeout(timer);
         resolve({ stop, output: () => output });
       }
     };
+
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
+
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+
     child.on("exit", (code) => {
       clearTimeout(timer);
-      reject(new Error(`"${command}" exited early with code ${code}:\n${output.slice(-2000)}`));
+      reject(
+        new Error(
+          `"${command}" exited early with code ${code}:\n${output.slice(-2000)}`
+        )
+      );
     });
   });
 }
@@ -142,7 +183,11 @@ async function main() {
   // ── 1. Scaffold ────────────────────────────────────────────────────────────
   section("Scaffold project through the Celtrix pipeline");
   process.chdir(workDir);
-  const { setupProject } = await import(path.join(repoRoot, "utils", "project.js"));
+const projectModuleUrl = pathToFileURL(
+    path.join(repoRoot, "utils", "project.js")
+  ).href;
+
+  const { setupProject } = await import(projectModuleUrl);
   await setupProject(projectName, config, true);
   process.chdir(repoRoot);
 
@@ -260,7 +305,7 @@ async function main() {
   section("Frontend ↔ API through the Vite proxy");
   const webPort = await freePort();
   const webDir = path.join(projectPath, "apps", "web");
-  await startProcess(`${pmRun("dev")} -- --port ${webPort} --strictPort --host 127.0.0.1`, { cwd: webDir, ready: /Local:/ });
+  await startProcess(`${pmRun("dev")} -- --port ${webPort} --strictPort --host 127.0.0.1`, { cwd: webDir, ready: /127\.0\.0\.1:\d+/ });
   const web = `http://127.0.0.1:${webPort}`;
 
   const page = await request(web);
