@@ -54,7 +54,7 @@ export async function generateBackend(context) {
           skipLibCheck: true
         }),
         noEmit: true,
-        types: ["node"]
+        types: isBun ? ["node", "bun"] : ["node"]
       },
       include: ["src/**/*"]
     };
@@ -81,6 +81,8 @@ export async function generateBackend(context) {
     if (context.isTs) {
       devDeps.push("typescript", "@types/node");
       // Hono and Fastify ship their own types
+
+      if (isBun) devDeps.push("@types/bun");
       if (context.config.backend === "express") devDeps.push("@types/express", "@types/cors");
     }
     const installCmd = getInstallCommand(context.packageManager);
@@ -158,11 +160,50 @@ ${vars.join("\n")}
 `;
 }
 
+function generateShutdownCode(context, features, closeServerCode) {
+  const t = (value) => context.isTs ? value : "";
+
+  return `
+let shuttingDown = false;
+async function shutdown(signal${t(": string")}) {
+
+  if (shuttingDown) return;
+  shuttingDown = true;
+
+  console.log(\`\${signal} received. Shutting down...\`);
+
+  const timeout = setTimeout(() => {
+    console.error("Shutdown timed out");
+    process.exit(1);
+  }, 10000);
+
+  try {
+    ${closeServerCode}
+
+    ${features.database ? "await disconnectDatabase();" : ""}
+
+    clearTimeout(timeout);
+
+    console.log("Shutdown completed successfully");
+    process.exit(0);
+  } catch (error) {
+    clearTimeout(timeout);
+    console.error("Shutdown failed:", error);
+    process.exit(1);
+  }
+}
+
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+`;
+}
+
 function getBackendSourceTemplate(backend, context, features) {
   const t = (type) => (context.isTs ? type : "");
+  const isBun = context.config.runtime === "bun";
   const imports = [`import { env } from './env.js';`];
   const dbImport = features.database
-    ? `import { checkConnection, isUniqueViolation, users } from '@repo/database';`
+    ? `import { checkConnection, isUniqueViolation, users, disconnectDatabase } from '@repo/database';`
     : null;
   const supabaseImport = features.supabase
     ? `import { getUserFromToken, supabaseAdmin } from './lib/supabase.js';`
@@ -183,8 +224,12 @@ function getBackendSourceTemplate(backend, context, features) {
     imports.push(
       `import { Hono } from 'hono';`,
       `import { cors } from 'hono/cors';`,
-      `import { serve } from '@hono/node-server';`
     );
+    if(!isBun) {
+      imports.push(
+        `import { serve } from '@hono/node-server';`
+      );
+    }
     if (dbImport) imports.push(dbImport);
     if (supabaseImport) imports.push(supabaseImport);
 
@@ -233,9 +278,34 @@ app.onError((error, c) => {
   return c.json({ error: 'Internal server error' }, 500);
 });
 
-serve({ fetch: app.fetch, port: env.PORT }, () => {
+${isBun ? `
+
+  const server = Bun.serve({
+    fetch: app.fetch,
+    port: env.PORT
+  });
   console.log(\`🚀 API Server running on http://localhost:\${env.PORT}\`);
-});
+  ${generateShutdownCode(context, features, `
+    await server.stop(false);
+  `)}
+
+  ` : `
+  const server = serve({
+    fetch: app.fetch,
+    port: env.PORT
+  }, () => {
+    console.log(\`🚀 API Server running on http://localhost:\${env.PORT}\`);
+  });
+  ${generateShutdownCode(context, features, `
+    await new Promise${t("<void>")}((resolve, reject) => {
+      server.close((error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+  `)}
+
+`}
 `;
   }
 
@@ -298,10 +368,15 @@ app.setErrorHandler${t("<FastifyError>")}((error, _request, reply) => {
 try {
   await app.listen({ port: env.PORT });
   console.log(\`🚀 API Server running on http://localhost:\${env.PORT}\`);
+
 } catch (error) {
   console.error(error);
   process.exit(1);
 }
+${generateShutdownCode(context, features, `
+    await app.close();
+`)}
+
 `;
   }
 
@@ -369,8 +444,17 @@ app.use((error${t(": unknown")}, _req${t(": Request")}, res${t(": Response")}, _
   res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(env.PORT, () => {
+const server = app.listen(env.PORT, () => {
   console.log(\`🚀 API Server running on http://localhost:\${env.PORT}\`);
 });
+${generateShutdownCode(context, features,`
+    await new Promise${t("<void>")}((resolve, reject) => {
+      server.close((error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+`)}
+
 `;
 }
