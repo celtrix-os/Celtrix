@@ -193,6 +193,20 @@ test("custom fullstack apps open on the stack status, with todo one click away",
   }
 });
 
+test("custom fullstack apps support Windows CRLF line endings", () => {
+  const client = makeStarter("react");
+  write(client, { framework: "react" });
+
+  const original = read(client, "src/App.jsx");
+  const crlfContent = original.replace(/\r?\n/g, "\r\n");
+  const app = addStatusView(crlfContent);
+
+  assert.ok(app.includes("import StackStatus from './components/StackStatus'"));
+  assert.ok(app.includes("const VIEWS = ['status', 'todo']"));
+  assert.ok(app.includes("{view === 'status' && ("));
+  assert.ok(app.includes("{view === 'todo' && <TodoPanel />}"));
+});
+
 test("Next.js fullstack apps also open on the stack status", () => {
   for (const typescript of [false, true]) {
     const client = makeStarter("nextjs");
