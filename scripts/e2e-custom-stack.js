@@ -86,16 +86,13 @@ function freePort() {
 }
 
 /** Starts a long-running process and resolves once `ready` matches its output. */
-function startProcess(command, { cwd, ready, timeout = 60_000 }) {
+function startProcess(command, { cwd, ready, timeout = 60_000, shell = true, args = [] }) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, {
-      cwd,
-      shell: true,
-      detached: process.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
+    const child = spawn(command, args, { cwd, shell, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
+    const exited = new Promise((resolve) => {
+      child.once("close", (code, signal) => { resolve({ code, signal }); });
     });
-
-    const stop = () => {
+    const stop = (signal = "SIGTERM") => {
       if (child.pid == null || child.killed) return;
 
       try {
@@ -104,11 +101,9 @@ function startProcess(command, { cwd, ready, timeout = 60_000 }) {
             stdio: "ignore",
           });
         } else {
-          process.kill(-child.pid, "SIGTERM");
+          process.kill(-child.pid, signal);
         }
-      } catch {
-        // Process may have already exited.
-      }
+      } catch { /* already gone */ }
     };
 
     cleanups.push(stop);
@@ -130,7 +125,7 @@ function startProcess(command, { cwd, ready, timeout = 60_000 }) {
 
       if (ready.test(cleanOutput)) {
         clearTimeout(timer);
-        resolve({ stop, output: () => output });
+        resolve({ stop, child, exited, output: () => output });
       }
     };
 
@@ -273,7 +268,7 @@ const projectModuleUrl = pathToFileURL(
   // ── 5. API runtime ─────────────────────────────────────────────────────────
   section("API runtime");
   const apiDir = path.join(projectPath, "apps", "api");
-  await startProcess(pmRun("start"), { cwd: apiDir, ready: /API Server running/ });
+  const apiProcess = await startProcess(pmRun("start"), { cwd: apiDir, ready: /API Server running/ });
   const api = `http://127.0.0.1:${apiPort}`;
 
   const health = await request(`${api}/api/health`);
@@ -319,6 +314,101 @@ const projectModuleUrl = pathToFileURL(
 
   const supabaseModule = await request(`${web}/src/lib/supabase.ts`);
   check("browser bundle receives VITE_SUPABASE_URL from the root .env", String(supabaseModule.body).includes("http://127.0.0.1:1"));
+
+  if (process.platform === "win32") {
+    console.log(
+      "\nSkipping signal-based graceful shutdown checks on Windows."
+    );
+    return;
+  }
+
+  // ── 7. Graceful shutdown ─────────────────────────────────────
+  section("Graceful API shutdown");
+  const countConnections = () => {
+    const result = sh(
+      `docker exec ${container} psql -U postgres -tAc "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid()"`,
+      repoRoot
+    );
+    return Number(result.trim());
+  };
+  check("API has open database connections before shutdown", countConnections() > 0);
+
+  apiProcess.stop();
+
+  await waitFor(
+    () => apiProcess.output().includes(
+      "Shutdown completed successfully"
+    ),
+    { timeout: 15_000 }
+  );
+  check("API handles SIGTERM", apiProcess.output().includes("SIGTERM received"));
+  check("Graceful shutdown completed successfully", apiProcess.output().includes("Shutdown completed successfully"));
+
+  await waitFor(
+    () => countConnections() === 0,
+    { timeout: 5000 }
+  );
+  check("No open database connections after shutdown", countConnections() === 0);
+
+  // ── 8. Development server shutdown ─────────────────────────
+  section("Development API shutdown");
+  const devProcess = await startProcess(pmRun("dev"), {cwd: apiDir,ready: /API Server running/} );
+  const devHealth = await request(`${api}/api/health`);
+  check("Development API is healthy", devHealth.status === 200 && devHealth.body.database === "up");
+  check("Development API has open database connections", countConnections() > 0);
+
+  devProcess.stop("SIGINT");
+  await waitFor(
+    () => devProcess.output().includes(
+      "Shutdown completed successfully"
+    ),
+    { timeout: 15_000 }
+  );
+  check("Development API handles SIGINT", devProcess.output().includes("SIGINT received"));
+  check("Development API shuts down successfully", devProcess.output().includes("Shutdown completed successfully"));
+
+  await waitFor(
+    () => countConnections() === 0,
+    { timeout: 5000 }
+  );
+  check("No open database connections after stopping dev", countConnections() === 0);
+
+  // ── 9. Clean exit code verification ────────────────────────
+  section("Clean API exit code");
+  const directProcess = await startProcess(
+    runtime === "bun" ? "bun" : process.execPath,
+    {
+      cwd: apiDir,
+      ready: /API Server running/,
+      shell: false,
+      args: runtime === "bun"
+        ? ["src/index.ts"]
+        : ["--import", "tsx", "src/index.ts"]
+    }
+  );
+
+  const directHealth = await request(`${api}/api/health`);
+
+  check("Direct API process is healthy", directHealth.status === 200 && directHealth.body.database === "up");
+  check("Direct API has open database connections", countConnections() > 0);
+
+  directProcess.child.kill("SIGTERM");
+
+  await waitFor(
+    () => directProcess.child.exitCode !== null ||
+          directProcess.child.signalCode !== null,
+    { timeout: 15_000 }
+  );
+
+  const { code, signal } = await directProcess.exited;
+  check("API exits with code 0", code === 0 && signal === null, `Exit code: ${code}, signal: ${signal}`);
+  check("Direct API shutdown completed successfully", directProcess.output().includes("Shutdown completed successfully"));
+
+  await waitFor(
+    () => countConnections() === 0,
+    { timeout: 5000 }
+  );
+  check("No open database connections after clean exit", countConnections() === 0);
 }
 
 function cleanup() {
