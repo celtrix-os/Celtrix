@@ -2,13 +2,24 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { generateBackend } from "../utils/customGenerators/backendGenerator.js";
 
+const tempProjects = new Set();
+
+afterEach(() => {
+  for (const projectPath of tempProjects) {
+    fs.rmSync(projectPath, { recursive: true, force: true });
+  }
+
+  tempProjects.clear();
+});
+
 async function generate(config) {
   const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), "celtrix-backend-"));
+  tempProjects.add(projectPath);
   fs.symlinkSync(
     path.join(process.cwd(), "node_modules"),
     path.join(projectPath, "node_modules"),
@@ -39,18 +50,28 @@ async function generate(config) {
 function runEnvModule(apiDir, envOverrides = {}) {
   const envFile = path.join(apiDir, "src", "env.js");
 
+  const childEnv = {
+    ...process.env,
+    DATABASE_URL: "",
+    DIRECT_URL: "",
+    ...envOverrides,
+  };
+
+  // Ensure the test uses an actually unset PORT when not specified.
+  if (!Object.hasOwn(envOverrides, "PORT")) {
+    delete childEnv.PORT;
+  }
+
   return spawnSync(
     process.execPath,
-    ["--input-type=module", "-e", `import(${JSON.stringify(pathToFileURL(envFile).href)})`],
+    [
+      "--input-type=module",
+      "-e",
+      `import(${JSON.stringify(pathToFileURL(envFile).href)}).then(({ env }) => console.log(env.PORT))`,
+    ],
     {
       encoding: "utf-8",
-      env: {
-        ...process.env,
-        PORT: "3001",
-        DATABASE_URL: "",
-        DIRECT_URL: "",
-        ...envOverrides,
-      },
+      env: childEnv,
     }
   );
 }
@@ -133,20 +154,16 @@ test("Supabase credentials remain optional", async () => {
 });
 
 test("missing DATABASE_URL prevents environment module startup", async () => {
-  const { projectPath, apiDir } = await generate({ language: "javascript" });
-  try {
-    const result = runEnvModule(apiDir);
+  const { apiDir } = await generate({ language: "javascript" });
+  const result = runEnvModule(apiDir);
 
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /DATABASE_URL/);
-    assert.match(result.stderr, /Invalid environment configuration/);
-  } finally {
-    fs.rmSync(projectPath, { recursive: true, force: true });
-  }
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /DATABASE_URL/);
+  assert.match(result.stderr, /Invalid environment configuration/);
 });
 
 test("invalid PORT prevents environment module startup", async () => {
-  const { projectPath, apiDir } = await generate({ language: "javascript" });
+  const { apiDir } = await generate({ language: "javascript" });
 
   const result = runEnvModule(apiDir, {
     DATABASE_URL: "postgresql://localhost:5432/test",
@@ -158,7 +175,7 @@ test("invalid PORT prevents environment module startup", async () => {
 });
 
 test("missing DIRECT_URL prevents Supabase Prisma startup", async () => {
-  const { projectPath, apiDir } = await generate({
+  const { apiDir } = await generate({
     language: "javascript",
     database: { type: "postgres", provider: "supabase" },
     orm: "prisma",
@@ -173,34 +190,80 @@ test("missing DIRECT_URL prevents Supabase Prisma startup", async () => {
 });
 
 test("valid environment configuration allows startup", async () => {
-  const { projectPath, apiDir } = await generate({ language: "javascript" });
+  const { apiDir } = await generate({ language: "javascript" });
 
-  try {
+  const result = runEnvModule(apiDir, {
+    DATABASE_URL: "postgresql://localhost:5432/test",
+    PORT: "3001",
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.replace(/\u001b\[[0-9;]*m/g, "").trim(), "3001");
+});
+
+test("unset PORT defaults to 3001", async () => {
+  const { apiDir } = await generate({ language: "javascript" });
+
+  const result = runEnvModule(apiDir, {
+    DATABASE_URL: "postgresql://localhost:5432/test",
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.replace(/\u001b\[[0-9;]*m/g, "").trim(), "3001");
+});
+
+test("empty and whitespace PORT default to 3001", async () => {
+  const { apiDir } = await generate({ language: "javascript" });
+
+  for (const port of ["", " "]) {
     const result = runEnvModule(apiDir, {
       DATABASE_URL: "postgresql://localhost:5432/test",
-      PORT: "3001",
+      PORT: port,
     });
 
     assert.equal(result.status, 0, result.stderr);
-  } finally {
-    fs.rmSync(projectPath, { recursive: true, force: true });
+    assert.equal(result.stdout.replace(/\u001b\[[0-9;]*m/g, "").trim(), "3001");
+  }
+});
+
+test("PORT accepts minimum and maximum valid values", async () => {
+  const { apiDir } = await generate({ language: "javascript" });
+
+  for (const port of ["1", "65535"]) {
+    const result = runEnvModule(apiDir, {
+      DATABASE_URL: "postgresql://localhost:5432/test",
+      PORT: port,
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.replace(/\u001b\[[0-9;]*m/g, "").trim(), port);
+  }
+});
+
+test("PORT rejects values outside the valid range", async () => {
+  const { apiDir } = await generate({ language: "javascript" });
+
+  for (const port of ["0", "65536", "3000.5", "abc"]) {
+    const result = runEnvModule(apiDir, {
+      DATABASE_URL: "postgresql://localhost:5432/test",
+      PORT: port,
+    });
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /PORT must be a valid integer/);
   }
 });
 
 test("environment validation reports multiple errors together", async () => {
-  const { projectPath, apiDir } = await generate({ language: "javascript" });
+  const { apiDir } = await generate({ language: "javascript" });
 
-  try {
-    const result = runEnvModule(apiDir, {
-      DATABASE_URL: "",
-      PORT: "invalid",
-    });
+  const result = runEnvModule(apiDir, {
+    DATABASE_URL: "",
+    PORT: "invalid",
+  });
 
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /DATABASE_URL/);
-    assert.match(result.stderr, /PORT must be a valid integer/);
-    assert.match(result.stderr, /Copy .env.example to .env/);
-  } finally {
-    fs.rmSync(projectPath, { recursive: true, force: true });
-  }
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /DATABASE_URL/);
+  assert.match(result.stderr, /PORT must be a valid integer/);
+  assert.match(result.stderr, /Copy .env.example to .env/);
 });

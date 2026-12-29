@@ -158,8 +158,8 @@ config({
 
 const errors = [];
 
-const rawPort = process.env.PORT;
-const port = rawPort === undefined ? 3001 : Number(rawPort);
+const rawPort = process.env.PORT?.trim();
+const port = rawPort ? Number(rawPort) : 3001;
 
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   errors.push('PORT must be a valid integer between 1 and 65535');
