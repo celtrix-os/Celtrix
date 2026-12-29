@@ -100,9 +100,13 @@ function getBackendFeatures(context) {
   const hasDatabase = Boolean(
     context.hasFrontend && database && database.type !== "none" && orm && orm !== "none"
   );
+
   return {
     database: hasDatabase,
     supabase: Boolean(database && database.provider === "supabase"),
+    supabasePrisma: Boolean(
+      hasDatabase && database.provider === "supabase" && orm === "prisma"
+    ),
   };
 }
 
@@ -122,14 +126,22 @@ function getEnvTemplate(context, features) {
   const t = (type) => (context.isTs ? type : "");
 
   const vars = [
-    `  PORT: Number(process.env.PORT) || 3001,`,
+    `  PORT: port,`,
     `  CORS_ORIGIN: process.env.CORS_ORIGIN || 'http://localhost:5173',`,
   ];
-  if (features.database) vars.push(`  DATABASE_URL: required('DATABASE_URL'),`);
+
+  if (features.database) {
+    vars.push(`  DATABASE_URL: databaseUrl,`);
+  }
+
+  if (features.supabasePrisma) {
+    vars.push(`  DIRECT_URL: directUrl,`);
+  }
+
   if (features.supabase) {
     vars.push(
       `  SUPABASE_URL: process.env.SUPABASE_URL || '',`,
-      `  SUPABASE_SECRET_KEY: process.env.SUPABASE_SECRET_KEY || '',`
+      `  SUPABASE_SECRET_KEY: process.env.SUPABASE_SECRET_KEY || ''`
     );
   }
 
@@ -144,12 +156,35 @@ config({
   quiet: true,
 });
 
+const errors = [];
+
+const rawPort = process.env.PORT;
+const port = rawPort === undefined ? 3001 : Number(rawPort);
+
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  errors.push('PORT must be a valid integer between 1 and 65535');
+}
+
 function required(name${t(": string")})${t(": string")} {
   const value = process.env[name];
-  if (!value) {
-    throw new Error(\`Missing required environment variable \${name} — copy .env.example to .env and fill it in.\`);
+
+  if (!value || !value.trim()) {
+    errors.push(\`Missing required environment variable \${name}\`);
+    return "";
   }
+
   return value;
+}
+
+${features.database ? "const databaseUrl = required('DATABASE_URL');" : ""}
+${features.supabasePrisma ? "const directUrl = required('DIRECT_URL');" : ""}
+
+if (errors.length > 0) {
+  throw new Error(
+    'Invalid environment configuration:\\n' +
+    errors.map((error) => \` - \${error}\`).join('\\n') +
+    '\\nCopy .env.example to .env and fill in the required values.'
+  );
 }
 
 export const env = {
