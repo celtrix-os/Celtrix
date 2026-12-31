@@ -103,6 +103,7 @@ function getBackendFeatures(context) {
 
   return {
     database: hasDatabase,
+    databaseType: hasDatabase ? database.type : null,
     supabase: Boolean(database && database.provider === "supabase"),
     supabasePrisma: Boolean(
       hasDatabase && database.provider === "supabase" && orm === "prisma"
@@ -145,6 +146,64 @@ function getEnvTemplate(context, features) {
     );
   }
 
+  const databaseValidation = features.database
+    ? `
+function isValidDatabaseUrl(value) {
+  const databaseType = ${JSON.stringify(features.databaseType)};
+
+  if (databaseType === 'sqlite') {
+    return /^file:.+/i.test(value.trim());
+  }
+
+  const protocols = {
+    postgres: ['postgres:', 'postgresql:'],
+    mysql: ['mysql:'],
+    mongodb: ['mongodb:', 'mongodb+srv:'],
+  };
+
+  const expectedProtocols = protocols[databaseType] || [];
+  const protocolMatch = value.match(/^([a-z][a-z\\d+.-]*):\\/\\//i);
+
+  if (!protocolMatch) return false;
+
+  const protocol = protocolMatch[1].toLowerCase() + ':';
+
+  if (!expectedProtocols.includes(protocol)) return false;
+
+  try {
+    if (databaseType !== 'mongodb' || protocol === 'mongodb+srv:') {
+      const url = new URL(value);
+      return Boolean(url.hostname);
+    }
+
+    // Standard MongoDB URLs can contain multiple hosts.
+    const authority = value.slice(value.indexOf('://') + 3).split(/[/?#]/)[0];
+    const hosts = authority.slice(authority.lastIndexOf('@') + 1).split(',');
+
+    return hosts.length > 0 && hosts.every((host) => {
+      if (!host.trim()) return false;
+
+      const parsed = new URL('http://' + host);
+      return Boolean(parsed.hostname);
+    });
+  } catch {
+    return false;
+  }
+}
+
+function requiredDatabaseUrl(name) {
+  const value = required(name);
+
+  if (value && !isValidDatabaseUrl(value)) {
+    errors.push(\`\${name} must be a valid ${features.databaseType} connection URL\`);
+    return "";
+  }
+
+  return value;
+}
+`
+    : "";
+
   return `import { config } from 'dotenv';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -176,8 +235,9 @@ function required(name${t(": string")})${t(": string")} {
   return value;
 }
 
-${features.database ? "const databaseUrl = required('DATABASE_URL');" : ""}
-${features.supabasePrisma ? "const directUrl = required('DIRECT_URL');" : ""}
+${databaseValidation}
+${features.database ? "const databaseUrl = requiredDatabaseUrl('DATABASE_URL');" : ""}
+${features.supabasePrisma ? "const directUrl = requiredDatabaseUrl('DIRECT_URL');" : ""}
 
 if (errors.length > 0) {
   throw new Error(

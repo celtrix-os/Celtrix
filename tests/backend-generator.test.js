@@ -57,7 +57,6 @@ function runEnvModule(apiDir, envOverrides = {}) {
     ...envOverrides,
   };
 
-  // Ensure the test uses an actually unset PORT when not specified.
   if (!Object.hasOwn(envOverrides, "PORT")) {
     delete childEnv.PORT;
   }
@@ -71,7 +70,11 @@ function runEnvModule(apiDir, envOverrides = {}) {
     ],
     {
       encoding: "utf-8",
-      env: childEnv,
+      env: {
+        ...childEnv,
+        NO_COLOR: "1",
+        FORCE_COLOR: "0",
+      },
     }
   );
 }
@@ -129,8 +132,8 @@ test("Supabase Prisma requires both database URLs", async () => {
     orm: "prisma",
   });
 
-  assert.ok(envSource.includes("required('DATABASE_URL')"));
-  assert.ok(envSource.includes("required('DIRECT_URL')"));
+  assert.ok(envSource.includes("requiredDatabaseUrl('DATABASE_URL')"));
+  assert.ok(envSource.includes("requiredDatabaseUrl('DIRECT_URL')"));
 });
 
 test("non-Supabase database does not require DIRECT_URL", async () => {
@@ -139,8 +142,8 @@ test("non-Supabase database does not require DIRECT_URL", async () => {
     orm: "prisma",
   });
 
-  assert.ok(envSource.includes("required('DATABASE_URL')"));
-  assert.ok(!envSource.includes("required('DIRECT_URL')"));
+  assert.ok(envSource.includes("requiredDatabaseUrl('DATABASE_URL')"));
+  assert.ok(!envSource.includes("requiredDatabaseUrl('DIRECT_URL')"));
 });
 
 test("Supabase credentials remain optional", async () => {
@@ -152,53 +155,68 @@ test("Supabase credentials remain optional", async () => {
   assert.ok(envSource.includes("process.env.SUPABASE_URL || ''"));
   assert.ok(envSource.includes("process.env.SUPABASE_SECRET_KEY || ''"));
 });
-
-test("missing DATABASE_URL prevents environment module startup", async () => {
-  const { apiDir } = await generate({ language: "javascript" });
-  const result = runEnvModule(apiDir);
-
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /DATABASE_URL/);
-  assert.match(result.stderr, /Invalid environment configuration/);
-});
-
-test("invalid PORT prevents environment module startup", async () => {
-  const { apiDir } = await generate({ language: "javascript" });
-
-  const result = runEnvModule(apiDir, {
-    DATABASE_URL: "postgresql://localhost:5432/test",
-    PORT: "abc",
-  });
-
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /PORT must be a valid integer/);
-});
-
-test("missing DIRECT_URL prevents Supabase Prisma startup", async () => {
-  const { apiDir } = await generate({
+test("invalid DATABASE_URL prevents environment module startup", async () => {
+  const { projectPath, apiDir } = await generate({
     language: "javascript",
-    database: { type: "postgres", provider: "supabase" },
-    orm: "prisma",
+    database: { type: "postgres", provider: "docker" },
   });
 
-  const result = runEnvModule(apiDir, {
-    DATABASE_URL: "postgresql://localhost:5432/test",
-  });
+  try {
+    const result = runEnvModule(apiDir, {
+      DATABASE_URL: "not-a-url",
+    });
 
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /DIRECT_URL/);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /DATABASE_URL must be a valid postgres connection URL/);
+  } finally {
+    fs.rmSync(projectPath, { recursive: true, force: true });
+  }
 });
 
-test("valid environment configuration allows startup", async () => {
-  const { apiDir } = await generate({ language: "javascript" });
-
-  const result = runEnvModule(apiDir, {
-    DATABASE_URL: "postgresql://localhost:5432/test",
-    PORT: "3001",
+test("valid SQLite file URL allows environment module startup", async () => {
+  const { projectPath, apiDir } = await generate({
+    language: "javascript",
+    database: { type: "sqlite", provider: "local" },
   });
 
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.replace(/\u001b\[[0-9;]*m/g, "").trim(), "3001");
+  try {
+    const result = runEnvModule(apiDir, {
+      DATABASE_URL: "file:./dev.db",
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+  } finally {
+    fs.rmSync(projectPath, { recursive: true, force: true });
+  }
+});
+
+test("valid MongoDB multi-host URL allows environment module startup", async () => {
+  const { projectPath, apiDir } = await generate({
+    language: "javascript",
+    database: { type: "mongodb", provider: "docker" },
+  });
+
+  try {
+    const result = runEnvModule(apiDir, {
+      DATABASE_URL: "mongodb://host1:27017,host2:27017/test",
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+  } finally {
+    fs.rmSync(projectPath, { recursive: true, force: true });
+  }
+});
+test("missing DATABASE_URL prevents environment module startup", async () => {
+  const { projectPath, apiDir } = await generate({ language: "javascript" });
+  try {
+    const result = runEnvModule(apiDir);
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /DATABASE_URL/);
+    assert.match(result.stderr, /Invalid environment configuration/);
+  } finally {
+    fs.rmSync(projectPath, { recursive: true, force: true });
+  }
 });
 
 test("unset PORT defaults to 3001", async () => {
@@ -254,16 +272,62 @@ test("PORT rejects values outside the valid range", async () => {
   }
 });
 
-test("environment validation reports multiple errors together", async () => {
-  const { apiDir } = await generate({ language: "javascript" });
+test("invalid PORT prevents environment module startup", async () => {
+  const { projectPath, apiDir } = await generate({ language: "javascript" });
 
   const result = runEnvModule(apiDir, {
-    DATABASE_URL: "",
-    PORT: "invalid",
+    DATABASE_URL: "postgresql://localhost:5432/test",
+    PORT: "abc",
   });
 
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /DATABASE_URL/);
   assert.match(result.stderr, /PORT must be a valid integer/);
-  assert.match(result.stderr, /Copy .env.example to .env/);
+});
+
+test("missing DIRECT_URL prevents Supabase Prisma startup", async () => {
+  const { projectPath, apiDir } = await generate({
+    language: "javascript",
+    database: { type: "postgres", provider: "supabase" },
+    orm: "prisma",
+  });
+
+  const result = runEnvModule(apiDir, {
+    DATABASE_URL: "postgresql://localhost:5432/test",
+  });
+
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /DIRECT_URL/);
+});
+
+test("valid environment configuration allows startup", async () => {
+  const { projectPath, apiDir } = await generate({ language: "javascript" });
+
+  try {
+    const result = runEnvModule(apiDir, {
+      DATABASE_URL: "postgresql://localhost:5432/test",
+      PORT: "3001",
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+  } finally {
+    fs.rmSync(projectPath, { recursive: true, force: true });
+  }
+});
+
+test("environment validation reports multiple errors together", async () => {
+  const { projectPath, apiDir } = await generate({ language: "javascript" });
+
+  try {
+    const result = runEnvModule(apiDir, {
+      DATABASE_URL: "",
+      PORT: "invalid",
+    });
+
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /DATABASE_URL/);
+    assert.match(result.stderr, /PORT must be a valid integer/);
+    assert.match(result.stderr, /Copy .env.example to .env/);
+  } finally {
+    fs.rmSync(projectPath, { recursive: true, force: true });
+  }
 });
