@@ -113,6 +113,13 @@ export async function gatherCustomConfig(fixed = {}) {
       return "confirmation";
     }
 
+    const allowedORMs = getCompatibleORMs(config.database.type);
+
+    if (allowedORMs.length === 1) {
+      config.orm = allowedORMs[0];
+      return "confirmation";
+    }
+
     return "orm";
   }
 

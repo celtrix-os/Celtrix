@@ -114,9 +114,10 @@ test("partial flags prompt only for the missing values", async () => {
   const { config, prompts } = await runWizard({ frontend: "nextjs", backend: "express", databaseType: "sqlite" });
 
   // SQLite has a single provider, so its question is skipped too
-  assert.deepEqual(prompts.map((q) => q.name), ["language", "runtime", "orm", "action"]);
+  assert.deepEqual(prompts.map((q) => q.name), ["language", "runtime", "action"]);
   assert.equal(config.frontend, "nextjs");
   assert.equal(config.backend, "express");
+  assert.equal(config.orm, "prisma");
   assert.deepEqual(config.database, { type: "sqlite", provider: "local" });
 });
 
@@ -135,13 +136,35 @@ test("a database flag removes 'none' from the backend prompt", async () => {
   assert.equal(backend.choices.some((choice) => choice.value === "none"), false);
 });
 
-test("--db alone prompts for its provider and ORM with the right choices", async () => {
-  const { config, prompts } = await runWizard({ databaseType: "mysql" }, { provider: "docker" });
+test("--db alone prompts for its provider but automatically selects its only ORM", async () => {
+  const { config, prompts } = await runWizard(
+    { databaseType: "mysql" },
+    { provider: "docker" }
+  );
 
   assert.equal(prompts.some((q) => q.name === "databaseType"), false);
-  assert.deepEqual(prompts.find((q) => q.name === "provider").choices.map((c) => c.value), ["docker", "local"]);
-  assert.deepEqual(prompts.find((q) => q.name === "orm").choices.map((c) => c.value), ["prisma"]);
-  assert.deepEqual(config.database, { type: "mysql", provider: "docker" });
+  assert.deepEqual(
+    prompts.find((q) => q.name === "provider").choices.map((c) => c.value),
+    ["docker", "local"]
+  );
+
+  assert.equal(prompts.some((q) => q.name === "orm"), false);
+  assert.equal(config.orm, "prisma");
+
+  assert.deepEqual(config.database, {
+    type: "mysql",
+    provider: "docker"
+  });
+});
+
+test("MongoDB still prompts because it supports multiple ORMs", async () => {
+  const { config, prompts } = await runWizard(
+    { databaseType: "mongodb" },
+    { provider: "docker", orm: "mongoose" }
+  );
+
+  assert.equal(prompts.some((q) => q.name === "orm"), true);
+  assert.equal(config.orm, "mongoose");
 });
 
 test("Backspace from the first asked question doesn't land on a skipped step", async () => {

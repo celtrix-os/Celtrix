@@ -153,10 +153,11 @@ test("conditional questions are recalculated when the language changes", async (
     prompts.filter((question) => question.name === "provider").map((question) => question.default),
     ["supabase", "supabase"]
   );
-  assert.deepEqual(
-    prompts.find((question) => question.name === "orm").choices.map((choice) => choice.value),
-    ["prisma"]
+  assert.equal(
+    prompts.some((question) => question.name === "orm"),
+    false
   );
+  assert.equal(config.orm, "prisma");
 });
 
 test("changing from no backend recalculates the database and ORM steps", async () => {
@@ -192,7 +193,7 @@ test("normal forward navigation reaches confirmation with a clean config", async
   // SQLite has a single provider, so the provider question is skipped
   assert.equal(prompts.filter((question) => question.name === "provider").length, 0);
   assert.deepEqual(config.database, { type: "sqlite", provider: "local" });
-  assert.equal(prompts.filter((question) => question.name === "orm").length, 1);
+  assert.equal(prompts.filter((question) => question.name === "orm").length, 0);
   assert.equal(config.orm, "prisma");
   assert.equal(JSON.stringify(config).includes("__celtrix_back__"), false);
 });
