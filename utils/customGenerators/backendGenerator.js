@@ -100,9 +100,14 @@ function getBackendFeatures(context) {
   const hasDatabase = Boolean(
     context.hasFrontend && database && database.type !== "none" && orm && orm !== "none"
   );
+
   return {
     database: hasDatabase,
+    databaseType: hasDatabase ? database.type : null,
     supabase: Boolean(database && database.provider === "supabase"),
+    supabasePrisma: Boolean(
+      hasDatabase && database.provider === "supabase" && orm === "prisma"
+    ),
   };
 }
 
@@ -122,16 +127,84 @@ function getEnvTemplate(context, features) {
   const t = (type) => (context.isTs ? type : "");
 
   const vars = [
-    `  PORT: Number(process.env.PORT) || 3001,`,
+    `  PORT: port,`,
     `  CORS_ORIGIN: process.env.CORS_ORIGIN || 'http://localhost:5173',`,
   ];
-  if (features.database) vars.push(`  DATABASE_URL: required('DATABASE_URL'),`);
+
+  if (features.database) {
+    vars.push(`  DATABASE_URL: databaseUrl,`);
+  }
+
+  if (features.supabasePrisma) {
+    vars.push(`  DIRECT_URL: directUrl,`);
+  }
+
   if (features.supabase) {
     vars.push(
       `  SUPABASE_URL: process.env.SUPABASE_URL || '',`,
-      `  SUPABASE_SECRET_KEY: process.env.SUPABASE_SECRET_KEY || '',`
+      `  SUPABASE_SECRET_KEY: process.env.SUPABASE_SECRET_KEY || ''`
     );
   }
+
+  const databaseValidation = features.database
+    ? `
+function isValidDatabaseUrl(value${t(": string")})${t(": boolean")} {
+  const databaseType${t(": string")} = ${JSON.stringify(features.databaseType)};
+
+  if (databaseType === 'sqlite') {
+    return /^file:.+/i.test(value.trim());
+  }
+
+  const protocols${t(": Record<string, string[]>")} = {
+    postgres: ['postgres:', 'postgresql:'],
+    mysql: ['mysql:'],
+    mongodb: ['mongodb:', 'mongodb+srv:'],
+  };
+
+  const expectedProtocols = protocols[databaseType] || [];
+  const protocolMatch = value.match(/^([a-z][a-z\\d+.-]*):\\/\\//i);
+
+  if (!protocolMatch) return false;
+
+  const protocol = protocolMatch[1].toLowerCase() + ':';
+
+  if (!expectedProtocols.includes(protocol)) return false;
+
+  try {
+    if (databaseType !== 'mongodb' || protocol === 'mongodb+srv:') {
+      const url = new URL(value);
+      return Boolean(url.hostname);
+    }
+
+    // Standard MongoDB URLs can contain multiple hosts.
+    const authority = value.slice(value.indexOf('://') + 3).split(/[/?#]/)[0];
+    const hosts = authority.slice(authority.lastIndexOf('@') + 1).split(',');
+
+    return hosts.length > 0 && hosts.every((host) => {
+      if (!host.trim()) return false;
+
+      if (/^%2F.+\\.sock$/i.test(host)) return true;
+
+      const parsed = new URL('http://' + host);
+      return Boolean(parsed.hostname);
+    });
+  } catch {
+    return false;
+  }
+}
+
+function requiredDatabaseUrl(name${t(": string")})${t(": string")} {
+  const value = required(name);
+
+  if (value && !isValidDatabaseUrl(value)) {
+    errors.push(\`\${name} must be a valid ${features.databaseType} connection URL\`);
+    return "";
+  }
+
+  return value;
+}
+`
+    : "";
 
   return `import { config } from 'dotenv';
 import path from 'node:path';
@@ -144,12 +217,36 @@ config({
   quiet: true,
 });
 
+const errors${t(": string[]")} = [];
+
+const rawPort = process.env.PORT?.trim();
+const port = rawPort ? Number(rawPort) : 3001;
+
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  errors.push('PORT must be a valid integer between 1 and 65535');
+}
+
 function required(name${t(": string")})${t(": string")} {
   const value = process.env[name];
-  if (!value) {
-    throw new Error(\`Missing required environment variable \${name} — copy .env.example to .env and fill it in.\`);
+
+  if (!value || !value.trim()) {
+    errors.push(\`Missing required environment variable \${name}\`);
+    return "";
   }
+
   return value;
+}
+
+${databaseValidation}
+${features.database ? "const databaseUrl = requiredDatabaseUrl('DATABASE_URL');" : ""}
+${features.supabasePrisma ? "const directUrl = requiredDatabaseUrl('DIRECT_URL');" : ""}
+
+if (errors.length > 0) {
+  throw new Error(
+    'Invalid environment configuration:\\n' +
+    errors.map((error) => \` - \${error}\`).join('\\n') +
+    '\\nCopy .env.example to .env and fill in the required values.'
+  );
 }
 
 export const env = {
