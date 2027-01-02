@@ -128,6 +128,25 @@ export function bootstrapWorkspace(context) {
       fs.writeJsonSync(rootPkgPath, rootPkg, { spaces: 2 });
     }
 
+    // pnpm ignores package.json#workspaces and needs pnpm-workspace.yaml, otherwise
+    // "workspace:*" dependencies between apps/* and packages/* cannot resolve
+    const pnpmWorkspacePath = path.join(context.projectPath, "pnpm-workspace.yaml");
+    if (context.packageManager === "pnpm") {
+      if (!fs.existsSync(pnpmWorkspacePath)) {
+        fs.writeFileSync(pnpmWorkspacePath, 'packages:\n  - "apps/*"\n  - "packages/*"\n');
+      } else {
+        // Keep the user's file, but say what it lacks: pnpm install fails without these
+        const listed = fs.readFileSync(pnpmWorkspacePath, "utf8").replace(/(^|\s)#.*$/gm, "");
+        // Only whole entries under "packages:" count, not "legacy/apps/*" or "!apps/*"
+        const block = listed.match(/^packages:.*(?:\r?\n(?:[ \t-].*)?)*/m)?.[0] ?? "";
+        const entries = block.slice("packages:".length).split(/[\s,[\]"']+/);
+        const missing = ["apps/*", "packages/*"].filter((pattern) => !entries.includes(pattern));
+        if (missing.length) {
+          logger.warn(`⚠️ pnpm-workspace.yaml already exists and does not list ${missing.map((p) => `"${p}"`).join(" and ")}. Add it under "packages:", or pnpm may not find the generated workspace packages.`);
+        }
+      }
+    }
+
     // 2. Root .gitignore for monorepo
     const rootGitignorePath = path.join(context.templatesDir, "root.gitignore");
     const destGitignorePath = path.join(context.projectPath, ".gitignore");
@@ -193,12 +212,26 @@ export function bootstrapWorkspace(context) {
   // package.json itself and refuses to scaffold into a folder that isn't empty.
 }
 
-async function finalizeWorkspace(context) {
+export async function finalizeWorkspace(context) {
   if (context.installDeps) {
     // Dynamically install turbo at root for monorepos to guarantee latest version
     if (context.hasFrontend && context.hasBackend) {
       logger.info("📦 Dynamically installing latest stable Turborepo package at root...");
-      const installCmd = context.packageManager === "npm" ? "install" : "add";
+      // pnpm and yarn 1 refuse to add a dependency to a workspace root without a flag;
+      // later yarn versions have no -W
+      let isYarn1 = false;
+      if (context.packageManager === "yarn") {
+        // Ask the binary: an existing package.json can name another yarn version
+        try {
+          const version = execSync("yarn --version", { cwd: context.projectPath, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" }).trim();
+          isYarn1 = version.startsWith("1.");
+        } catch (error) {
+          // execSync gives output as an array; runPhase prints it as text
+          error.output = (error.output ?? []).filter(Boolean).join("");
+          throw error;
+        }
+      }
+      const installCmd = { npm: "install", pnpm: "add -w", yarn: isYarn1 ? "add -W" : "add" }[context.packageManager] ?? "add";
       await run(`${context.packageManager} ${installCmd} -D turbo`, { cwd: context.projectPath });
     }
     logger.info("📦 Running package manager installation across workspaces...");
