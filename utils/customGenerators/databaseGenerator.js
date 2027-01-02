@@ -145,6 +145,10 @@ export async function checkConnection() {
   ${ping}
 }
 
+export async function disconnectDatabase() {
+  await db.$disconnect();
+}
+
 export const users = {
   list: () => db.user.findMany({ orderBy: { createdAt: 'desc' } }),
   create: (data) => db.user.create({ data }),
@@ -162,6 +166,10 @@ if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = db;
 
 export async function checkConnection() {
   ${ping}
+}
+
+export async function disconnectDatabase() {
+  await db.$disconnect();
 }
 
 export const users = {
@@ -216,6 +224,17 @@ export function connect() {
 export async function checkConnection() {
   await connect();
   await mongoose.connection.db${t("!")}.admin().ping();
+}
+
+export async function disconnectDatabase() {
+  try {
+    if (connection) {
+      await connection;
+    }
+  } finally {
+    await mongoose.disconnect();
+    connection = undefined;
+  }
 }
 
 export const users = {
