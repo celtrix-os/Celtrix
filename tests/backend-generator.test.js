@@ -126,6 +126,62 @@ test("environment validation is generated for Express, Hono, and Fastify", async
   }
 });
 
+test("generated environment module passes strict TypeScript checks for every database", async () => {
+  for (const databaseType of ["postgres", "mysql", "mongodb", "sqlite"]) {
+    const { apiDir } = await generate({
+      database: { type: databaseType, provider: "docker" },
+      language: "typescript",
+    });
+    fs.writeFileSync(
+      path.join(apiDir, "node-shims.d.ts"),
+      `
+declare const process: {
+  env: Record<string, string | undefined>;
+};
+
+declare module "node:path" {
+  export function resolve(...paths: string[]): string;
+  export function dirname(path: string): string;
+}
+
+declare module "node:url" {
+  export function fileURLToPath(url: string | URL): string;
+}
+`
+    );
+
+    const result = spawnSync(
+      process.execPath,
+      [
+        path.join(process.cwd(), "node_modules", "typescript", "bin", "tsc"),
+        "--noEmit",
+        "--strict",
+        "--target",
+        "ES2022",
+        "--module",
+        "ESNext",
+        "--moduleResolution",
+        "Bundler",
+        "--skipLibCheck",
+        "src/env.ts",
+        "node-shims.d.ts",
+        "--lib",
+        "ES2022,DOM",
+      ],
+      {
+        cwd: apiDir,
+        encoding: "utf-8",
+      }
+    );
+
+    assert.equal(
+      result.status,
+      0,
+      `${databaseType} generated env.ts failed TypeScript checks:\n${result.stdout}\n${result.stderr}`
+    );
+  }
+});
+
 test("Supabase Prisma requires both database URLs", async () => {
   const { envSource } = await generate({
     database: { type: "postgres", provider: "supabase" },
@@ -206,6 +262,20 @@ test("valid MongoDB multi-host URL allows environment module startup", async () 
     fs.rmSync(projectPath, { recursive: true, force: true });
   }
 });
+
+test("valid MongoDB Unix socket URL allows environment module startup", async () => {
+  const { apiDir } = await generate({
+    language: "javascript",
+    database: { type: "mongodb", provider: "docker" },
+  });
+
+  const result = runEnvModule(apiDir, {
+    DATABASE_URL: "mongodb://%2Ftmp%2Fmongodb-27017.sock/db",
+  });
+
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test("missing DATABASE_URL prevents environment module startup", async () => {
   const { projectPath, apiDir } = await generate({ language: "javascript" });
   try {

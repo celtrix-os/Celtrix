@@ -148,14 +148,14 @@ function getEnvTemplate(context, features) {
 
   const databaseValidation = features.database
     ? `
-function isValidDatabaseUrl(value) {
-  const databaseType = ${JSON.stringify(features.databaseType)};
+function isValidDatabaseUrl(value${t(": string")})${t(": boolean")} {
+  const databaseType${t(": string")} = ${JSON.stringify(features.databaseType)};
 
   if (databaseType === 'sqlite') {
     return /^file:.+/i.test(value.trim());
   }
 
-  const protocols = {
+  const protocols${t(": Record<string, string[]>")} = {
     postgres: ['postgres:', 'postgresql:'],
     mysql: ['mysql:'],
     mongodb: ['mongodb:', 'mongodb+srv:'],
@@ -183,6 +183,8 @@ function isValidDatabaseUrl(value) {
     return hosts.length > 0 && hosts.every((host) => {
       if (!host.trim()) return false;
 
+      if (/^%2F.+\\.sock$/i.test(host)) return true;
+
       const parsed = new URL('http://' + host);
       return Boolean(parsed.hostname);
     });
@@ -191,7 +193,7 @@ function isValidDatabaseUrl(value) {
   }
 }
 
-function requiredDatabaseUrl(name) {
+function requiredDatabaseUrl(name${t(": string")})${t(": string")} {
   const value = required(name);
 
   if (value && !isValidDatabaseUrl(value)) {
@@ -215,7 +217,7 @@ config({
   quiet: true,
 });
 
-const errors = [];
+const errors${t(": string[]")} = [];
 
 const rawPort = process.env.PORT?.trim();
 const port = rawPort ? Number(rawPort) : 3001;
